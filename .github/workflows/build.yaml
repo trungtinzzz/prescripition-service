@@ -1,0 +1,101 @@
+name: Build and Push to Harbor Registry
+
+on:
+  pull_request:
+    branches: [ develop, main ]
+    types: [ closed ]
+
+env:
+  HARBOR_REGISTRY: ${{ secrets.HARBOR_REGISTRY }}
+  HARBOR_PROJECT: ${{ secrets.HARBOR_PROJECT }}
+  HARBOR_ROBOT_NAME: ${{ secrets.HARBOR_ROBOT_NAME }}
+  HARBOR_ROBOT_TOKEN: ${{ secrets.HARBOR_ROBOT_TOKEN }}
+
+jobs:
+  build:
+    runs-on: self-hosted
+    if: github.event.pull_request.merged == true
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ github.event.repository.name }}
+          tags: |
+            type=raw,value={{branch}}-${{ github.event.number }}
+
+      - name: Login to Harbor Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.HARBOR_REGISTRY }}
+          username: ${{ env.HARBOR_ROBOT_NAME }}
+          password: ${{ env.HARBOR_ROBOT_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+
+  deploy:
+    runs-on: self-hosted
+    needs: build
+    if: success()
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Kustomize
+        uses: imranismail/setup-kustomize@v2
+
+      - name: Build image tag
+        id: image
+        run: |
+          # Rebuild the same tag format as in build job
+          BRANCH="${{ github.base_ref }}"
+          PR_NUMBER="${{ github.event.number }}"
+          IMAGE_TAG="${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ github.event.repository.name }}:${BRANCH}-${PR_NUMBER}"
+          
+          echo "Built image tag: $IMAGE_TAG"
+          echo "tag=${IMAGE_TAG}" >> $GITHUB_OUTPUT
+
+      - name: Update kustomization with new image
+        run: |
+          echo "Built Image Tag: ${{ steps.image.outputs.tag }}"
+          cd kubernetes/overlays/dev
+          kustomize edit set image ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ github.event.repository.name }}=${{ steps.image.outputs.tag }}
+
+      - name: Build manifests with Kustomize
+        run: |
+          kustomize build kubernetes/overlays/dev > manifests.yaml
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+
+      - name: Configure kubectl
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBECONFIG_CONTENT }}" | base64 -d > ~/.kube/config
+
+      - name: Deploy to k3s
+        run: |
+          kubectl apply -f manifests.yaml
+
+      - name: Wait for deployment
+        run: |
+          kubectl rollout status deployment/prescript-svc-deployment -n udpt-app --timeout=300s
+
+      - name: Verify deployment
+        run: |
+          kubectl get pods -n udpt-app -l app=prescript-svc
+          kubectl get service -n udpt-app prescript-svc-service

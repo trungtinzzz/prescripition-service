@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prescript-svc-deployment
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prescript-svc
+  template:
+    metadata:
+      labels:
+        app: prescript-svc
+    spec:
+      containers:
+        - name: prescript-svc
+          image: harbor.hospihub.info/udpt/prescript-svc:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 7003
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: "dev"
+            - name: RABBITMQ_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: prescript-svc-secret
+                  key: RABBITMQ_USERNAME
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: prescript-svc-secret
+                  key: RABBITMQ_PASSWORD
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "500m"
+            limits:
+              memory: "2Gi"
+              cpu: "500m"

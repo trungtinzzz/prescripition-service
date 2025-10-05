@@ -1,0 +1,95 @@
+spring:
+  application:
+    name: prescript-svc
+  profiles:
+    active: "${SPRING_PROFILES_ACTIVE:local}"
+
+  datasource:
+    url: "jdbc:mysql://${SERVICE_DB_HOST}:${SERVICE_DB_PORT}/prescription_db"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: "${RECORD_DB_USERNAME}"
+    password: "${RECORD_DB_PORT}"
+    hikari:
+      connectionTimeout: 30000
+      maxLifetime: 240000
+      maximumPoolSize: 20
+      minimumIdle: 5
+      idleTimeout: 230000
+  jpa:
+    database: mysql
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+
+  cloud:
+    function.definition:
+      prescript-patient-profile-event-consumer;
+      prescript-patient-profile-message-consumer;
+      prescript-doctor-profile-event-consumer;
+      prescript-doctor-profile-message-consumer;
+
+    stream:
+      default-binder: rabbit
+
+      kafka:
+        bindings:
+          prescript-patient-profile-event-consumer-in-0:
+            consumer:
+              configuration:
+                auto.offset.reset: latest
+              ack-mode: manual
+
+          prescript-doctor-profile-event-consumer-in-0:
+            consumer:
+              configuration:
+                auto.offset.reset: latest
+              ack-mode: manual
+
+      bindings:
+        # Kafka bindings
+        prescript-patient-profile-event-consumer-in-0:
+          destination: patient-profile-event
+          group: prescript-svc-event-group
+          contentType: application/json
+          binder: kafka
+
+        prescript-doctor-profile-event-consumer-in-0:
+          destination: doctor-profile-event
+          group: prescript-svc-event-group
+          contentType: application/json
+          binder: kafka
+
+        # RabbitMQ Producer binding
+        prescript-patient-profile-queue-out-0:
+          destination: prescript-patient-profile-queue
+          contentType: application/json
+          binder: rabbit
+
+        prescript-doctor-profile-queue-out-0:
+          destination: prescript-doctor-profile-queue
+          contentType: application/json
+          binder: rabbit
+
+        # RabbitMQ Consumer binding
+        prescript-patient-profile-message-consumer-in-0:
+          destination: prescript-patient-profile-queue
+          group: prescript-svc-message-group
+          contentType: application/json
+          binder: rabbit
+
+        prescript-doctor-profile-message-consumer-in-0:
+          destination: prescript-doctor-profile-queue
+          group: prescript-svc-message-group
+          contentType: application/json
+          binder: rabbit
+
+  cloud.name:
+    kafka.topic:
+      patient-profile-topic: patient-profile-event
+      doctor-profile-topic: doctor-profile-event
+    rabbit.queue:
+      patient-profile-queue: prescript-patient-profile-queue
+      doctor-profile-queue: prescript-doctor-profile-queue
+
+  rabbitmq:
+    virtual-host: prescript-svc
